@@ -1,11 +1,12 @@
 {
   "name": "streamdeck-nowplaying",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Stream Deck plugin to display currently playing music with album art",
   "main": "bin/plugin.js",
   "scripts": {
-    "build": "node build.js",
-    "test": "node src/plugin.js"
+    "build": "tsc",
+    "clean": "rm -rf bin",
+    "rebuild": "npm run clean && npm run build"
   },
   "keywords": [
     "streamdeck",
@@ -20,5 +21,9 @@
     "@elgato/streamdeck": "^2.0.1",
     "node-nowplaying": "^0.1.0",
     "sharp": "^0.34.5"
+  },
+  "devDependencies": {
+    "@types/node": "^25.5.0",
+    "typescript": "^6.0.2"
   }
 }
