@@ -16,7 +16,7 @@ import { render, createBlank, createFallback } from "./renderer";
 // --- Constants ---
 
 /** Minimum ms between render cycles (throttle media events). */
-const RENDER_THROTTLE_MS = 500;
+const RENDER_THROTTLE_MS = 250;
 
 type Position = "left" | "right";
 
