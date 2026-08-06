@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import sharp from "sharp";
-import { createBlank, createFallback, render } from "../bin/renderer.js";
+import {
+  albumArtGridTileIndex,
+  createBlank,
+  createFallback,
+  render,
+  renderAlbumArtGrid,
+} from "../bin/renderer.js";
 
 const track = {
   trackName: "Midnight & <City>",
@@ -101,4 +107,65 @@ test("clamps over-duration progress without failing", async () => {
     "right",
   );
   assert.match(image, /^data:image\/jpeg;base64,/);
+});
+
+test("renders a complete 4x4 album-art mosaic", async () => {
+  const source = Buffer.from(`<svg width="576" height="576" xmlns="http://www.w3.org/2000/svg">
+    <rect x="0" y="0" width="288" height="288" fill="#ff0000"/>
+    <rect x="288" y="0" width="288" height="288" fill="#00ff00"/>
+    <rect x="0" y="288" width="288" height="288" fill="#0000ff"/>
+    <rect x="288" y="288" width="288" height="288" fill="#ffff00"/>
+  </svg>`);
+  const tiles = await renderAlbumArtGrid(
+    `data:image/svg+xml;base64,${source.toString("base64")}`,
+  );
+
+  assert.equal(tiles.length, 16);
+  for (const tile of tiles) {
+    assert.match(tile, /^data:image\/png;base64,/);
+    const metadata = await imageMetadata(tile);
+    assert.equal(metadata.width, 144);
+    assert.equal(metadata.height, 144);
+  }
+
+  async function centerPixel(tileIndex) {
+    const { data, info } = await sharp(imageBuffer(tiles[tileIndex]))
+      .removeAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    const offset = (72 * info.width + 72) * info.channels;
+    return Array.from(data.subarray(offset, offset + 3));
+  }
+
+  assert.deepEqual(await centerPixel(0), [255, 0, 0]);
+  assert.deepEqual(await centerPixel(3), [0, 255, 0]);
+  assert.deepEqual(await centerPixel(12), [0, 0, 255]);
+  assert.deepEqual(await centerPixel(15), [255, 255, 0]);
+});
+
+test("renders one shared 4x4 idle image when artwork is unavailable", async () => {
+  const tiles = await renderAlbumArtGrid(undefined);
+  assert.equal(tiles.length, 16);
+  for (const tile of tiles) {
+    const metadata = await imageMetadata(tile);
+    assert.equal(metadata.width, 144);
+    assert.equal(metadata.height, 144);
+  }
+  assert.ok(
+    new Set(tiles).size > 1,
+    "the shared idle artwork should contain visible content across the grid",
+  );
+});
+
+test("maps both aligned Stream Deck XL halves to the same tile layout", () => {
+  for (let row = 0; row < 4; row += 1) {
+    for (let column = 0; column < 4; column += 1) {
+      const expected = row * 4 + column;
+      assert.equal(albumArtGridTileIndex({ row, column }), expected);
+      assert.equal(albumArtGridTileIndex({ row, column: column + 4 }), expected);
+    }
+  }
+
+  assert.equal(albumArtGridTileIndex(undefined), undefined);
+  assert.equal(albumArtGridTileIndex({ row: -1, column: 0 }), undefined);
 });

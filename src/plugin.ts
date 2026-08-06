@@ -12,9 +12,11 @@ import {
 import { NowPlaying } from "node-nowplaying";
 import type { NowPlayingMessage } from "node-nowplaying";
 import {
+  albumArtGridTileIndex,
   createBlank,
   createFallback,
   render,
+  renderAlbumArtGrid,
 } from "./renderer.js";
 
 // --- Constants ---
@@ -40,6 +42,11 @@ interface LcdSettings {
   position?: Position;
 }
 
+interface AlbumArtGridCacheState {
+  sourceKey: string;
+  thumbnail: string | undefined;
+}
+
 // --- State ---
 
 let nowPlayingInstance: NowPlaying | null = null;
@@ -50,9 +57,11 @@ let mediaRevision = 0;
 // The SDK constructs a new ActionContext for willDisappear, so contexts must
 // be keyed by their stable IDs rather than stored by object identity.
 const keypadContexts = new Map<string, KeyAction>();
+const albumArtGridContexts = new Map<string, KeyAction>();
 const lcdContexts = new Map<string, DialAction<LcdSettings>>();
 const lcdPositions = new Map<string, Position>();
 const keypadCacheKeys = new Map<string, string>();
+const albumArtGridCacheStates = new Map<string, AlbumArtGridCacheState>();
 const actionUpdateGenerations = new Map<string, number>();
 let nextActionUpdateGeneration = 0;
 
@@ -76,7 +85,11 @@ const logger = streamDeck.logger.createScope("NowPlaying");
 // --- Shared helpers ---
 
 function hasVisibleActions(): boolean {
-  return keypadContexts.size > 0 || lcdContexts.size > 0;
+  return (
+    keypadContexts.size > 0 ||
+    albumArtGridContexts.size > 0 ||
+    lcdContexts.size > 0
+  );
 }
 
 function parsePosition(value: unknown): Position {
@@ -197,6 +210,7 @@ function teardownNowPlaying(): Promise<void> {
     currentTrackInfo = null;
     currentTrackReceivedAt = 0;
     keypadCacheKeys.clear();
+    albumArtGridCacheStates.clear();
     pendingSeekTarget = undefined;
     pendingSeekTrack = "";
 
@@ -287,6 +301,25 @@ function keypadCacheKey(info: NowPlayingMessage | null): string {
   return `${info.trackName}\0${artists}\0${info.thumbnail ?? ""}`;
 }
 
+function albumArtGridCacheState(
+  info: NowPlayingMessage | null,
+): AlbumArtGridCacheState {
+  return {
+    sourceKey: info?.thumbnail ? trackIdentity(info) : "idle",
+    thumbnail: info?.thumbnail,
+  };
+}
+
+function albumArtGridCacheMatches(
+  cached: AlbumArtGridCacheState | undefined,
+  current: AlbumArtGridCacheState,
+): boolean {
+  return (
+    cached?.sourceKey === current.sourceKey &&
+    cached.thumbnail === current.thumbnail
+  );
+}
+
 async function updateKeypadAction(
   action: KeyAction,
   info: NowPlayingMessage | null,
@@ -322,6 +355,33 @@ async function updateKeypadAction(
     await action.setImage("assets/action");
   }
 
+  return isCurrent();
+}
+
+async function updateAlbumArtGridAction(
+  action: KeyAction,
+  info: NowPlayingMessage | null,
+  revision: number,
+): Promise<boolean> {
+  const tileIndex = albumArtGridTileIndex(action.coordinates);
+  if (tileIndex == null) {
+    logger.warn("Album Art 4x4 action has no valid physical coordinates");
+    await action.showAlert();
+    return false;
+  }
+
+  const generation = beginActionUpdate(action.id);
+  const state = albumArtGridCacheState(info);
+  const tiles = await renderAlbumArtGrid(state.thumbnail, state.sourceKey);
+  const isCurrent = () =>
+    revision === mediaRevision &&
+    isCurrentActionUpdate(action.id, generation) &&
+    albumArtGridContexts.has(action.id);
+
+  if (!isCurrent()) return false;
+  await action.setTitle("");
+  if (!isCurrent()) return false;
+  await action.setImage(tiles[tileIndex]);
   return isCurrent();
 }
 
@@ -408,7 +468,27 @@ async function updateAllActions(
     );
   });
 
-  await Promise.all([...keypadUpdates, ...lcdUpdates]);
+  const gridState = albumArtGridCacheState(info);
+  const albumArtGridUpdates = Array.from(
+    albumArtGridContexts.values(),
+  ).map(async (action) => {
+    if (albumArtGridCacheMatches(albumArtGridCacheStates.get(action.id), gridState)) {
+      return;
+    }
+    try {
+      const updated = await updateAlbumArtGridAction(action, info, revision);
+      if (updated) albumArtGridCacheStates.set(action.id, gridState);
+    } catch (err) {
+      albumArtGridCacheStates.delete(action.id);
+      logger.error("Album Art 4x4 update error:", err);
+    }
+  });
+
+  await Promise.all([
+    ...keypadUpdates,
+    ...lcdUpdates,
+    ...albumArtGridUpdates,
+  ]);
 }
 
 // --- Action registration ---
@@ -427,6 +507,48 @@ class KeypadAction extends SingletonAction {
     const id = ev.action.id;
     keypadContexts.delete(id);
     keypadCacheKeys.delete(id);
+    actionUpdateGenerations.delete(id);
+    await teardownNowPlaying();
+  }
+
+  override async onKeyDown(_ev: KeyDownEvent): Promise<void> {
+    if (!nowPlayingInstance) return;
+    try {
+      await nowPlayingInstance.playPause();
+    } catch (err) {
+      logger.error("Error toggling playback:", err);
+    }
+  }
+}
+
+class AlbumArtGridAction extends SingletonAction {
+  override readonly manifestId =
+    "com.streamdeck.nowplaying.album-art-grid";
+
+  override async onWillAppear(ev: WillAppearEvent): Promise<void> {
+    const action = ev.action as KeyAction;
+    albumArtGridContexts.set(action.id, action);
+
+    if (action.device.size.rows < 4 || action.device.size.columns < 4) {
+      logger.warn(
+        "Album Art 4x4 requires a device with at least four rows and columns",
+      );
+      await action.showAlert();
+    }
+
+    await initializeNowPlaying();
+    const info = currentTrackSnapshot();
+    const revision = mediaRevision;
+    const updated = await updateAlbumArtGridAction(action, info, revision);
+    if (updated) {
+      albumArtGridCacheStates.set(action.id, albumArtGridCacheState(info));
+    }
+  }
+
+  override async onWillDisappear(ev: WillDisappearEvent): Promise<void> {
+    const id = ev.action.id;
+    albumArtGridContexts.delete(id);
+    albumArtGridCacheStates.delete(id);
     actionUpdateGenerations.delete(id);
     await teardownNowPlaying();
   }
@@ -524,5 +646,6 @@ class LCDAction extends SingletonAction<LcdSettings> {
 // --- Start ---
 
 streamDeck.actions.registerAction(new KeypadAction());
+streamDeck.actions.registerAction(new AlbumArtGridAction());
 streamDeck.actions.registerAction(new LCDAction());
 streamDeck.connect();

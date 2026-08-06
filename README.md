@@ -9,7 +9,7 @@ A Stream Deck plugin that displays currently playing music with album art from a
 - Play/pause toggle on key press
 - Plugin loads and connects to Stream Deck
 - Responsive updates when music changes
-- Cross-platform compatible (Windows/macOS/Linux ready)
+- Cross-platform compatible on Windows and macOS
 
 ❓ **Album Art:** Limited support - depends on media player providing artwork through system APIs. Some players (Spotify) may provide this, others may not.
 
@@ -20,6 +20,7 @@ A Stream Deck plugin that displays currently playing music with album art from a
 - 🎮 **Play/Pause Control**: Press the key to toggle play/pause
 - 🔄 **Cross-Platform**: Works with Spotify, iTunes, Windows Media Player, and other media players
 - 📊 **Track Info**: Shows song name and artist on the key
+- 🧩 **4×4 Album Art**: Spans one cover across 16 keys on devices such as Stream Deck XL
 
 ## Requirements
 
@@ -82,6 +83,14 @@ A Stream Deck plugin that displays currently playing music with album art from a
 
 **Press the key** to toggle play/pause
 
+### 4×4 Album Art on Stream Deck XL
+
+1. Find **Album Art 4x4** in the Media category.
+2. Drag it onto every key in an aligned 4×4 block: columns 1–4 or columns 5–8.
+3. Play a track with artwork. Each action automatically selects its tile from its physical key position.
+
+Any key in the mosaic toggles play/pause. The current cover remains visible while paused; when artwork is unavailable, the 16 keys display one shared idle image.
+
 ## Development
 
 ### File Structure
@@ -91,7 +100,7 @@ streamdeck-nowplaying/
 ├── manifest.json          # Plugin manifest for Stream Deck
 ├── src/
 │   ├── plugin.ts         # Main plugin code
-│   └── renderer.ts       # LCD renderer
+│   └── renderer.ts       # LCD and album-art renderers
 ├── assets/               # Icons and images
 │   ├── action.png
 │   ├── category.png

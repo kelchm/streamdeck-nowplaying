@@ -1,8 +1,8 @@
 {
   "$schema": "https://schemas.elgato.com/streamdeck/plugins/manifest.json",
   "Name": "Now Playing",
-  "Version": "1.1.0.0",
-  "Author": "Your Name",
+  "Version": "1.2.0.0",
+  "Author": "Matthew Kelch",
   "Actions": [
     {
       "Name": "Now Playing",
@@ -26,6 +26,20 @@
         "layout": "layouts/nowplaying.json"
       },
       "PropertyInspectorPath": "inspector/lcd-inspector.html",
+      "States": [
+        {
+          "Image": "assets/action"
+        }
+      ]
+    },
+    {
+      "Name": "Album Art 4x4",
+      "UUID": "com.streamdeck.nowplaying.album-art-grid",
+      "Icon": "assets/action",
+      "Tooltip": "Display album art across an aligned 4x4 block of keys",
+      "Controllers": ["Keypad"],
+      "SupportedInMultiActions": false,
+      "UserTitleEnabled": false,
       "States": [
         {
           "Image": "assets/action"

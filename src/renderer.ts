@@ -17,6 +17,9 @@ const BAR_WIDTH = TEXT_AREA_WIDTH - PADDING;
 const BAR_HEIGHT = 5;
 const BAR_Y = 75;
 const BAR_RADIUS = 1;
+const ALBUM_ART_GRID_SIZE = 4;
+const KEY_IMAGE_SIZE = 144;
+const ALBUM_ART_CANVAS_SIZE = ALBUM_ART_GRID_SIZE * KEY_IMAGE_SIZE;
 
 const COLOR_TEXT = "#ffffff";
 const COLOR_TEXT_SECONDARY = "#B3B3B3";
@@ -34,6 +37,13 @@ let pendingArtwork: Promise<Buffer | undefined> | undefined;
 
 let cachedTextKey: string | undefined;
 let cachedTextSvg: string | undefined;
+
+let cachedGridSourceKey: string | null | undefined;
+let cachedGridThumbnail: string | undefined;
+let cachedGridTiles: readonly string[] | undefined;
+let pendingGridSourceKey: string | null | undefined;
+let pendingGridThumbnail: string | undefined;
+let pendingGridRender: Promise<readonly string[]> | undefined;
 
 // --- Helpers ---
 
@@ -125,6 +135,22 @@ function buildBlankArtSvg(): string {
 </svg>`;
 }
 
+function buildBlankAlbumArtGridSvg(): string {
+  const center = ALBUM_ART_CANVAS_SIZE / 2;
+
+  return `<svg width="${ALBUM_ART_CANVAS_SIZE}" height="${ALBUM_ART_CANVAS_SIZE}" xmlns="http://www.w3.org/2000/svg">
+  <rect width="${ALBUM_ART_CANVAS_SIZE}" height="${ALBUM_ART_CANVAS_SIZE}" fill="#0b0b0b"/>
+  <circle cx="${center}" cy="${center}" r="108" fill="#181818" stroke="#343434" stroke-width="10"/>
+  <path d="M ${center + 32} ${center - 84} L ${center + 90} ${center - 98}
+           V ${center - 67} L ${center + 49} ${center - 57} V ${center + 53}
+           C ${center + 49} ${center + 77}, ${center + 26} ${center + 97}, ${center - 2} ${center + 97}
+           C ${center - 26} ${center + 97}, ${center - 44} ${center + 84}, ${center - 44} ${center + 65}
+           C ${center - 44} ${center + 43}, ${center - 20} ${center + 25}, ${center + 6} ${center + 25}
+           C ${center + 16} ${center + 25}, ${center + 25} ${center + 27}, ${center + 32} ${center + 31} Z"
+        fill="#777777"/>
+</svg>`;
+}
+
 // --- Cached render inputs ---
 
 async function processArtwork(
@@ -164,6 +190,50 @@ async function processArtwork(
 
   pendingArtwork = artworkPromise;
   return artworkPromise;
+}
+
+async function sliceAlbumArtGrid(
+  squareImage: Buffer,
+): Promise<readonly string[]> {
+  const tilePromises: Promise<string>[] = [];
+
+  for (let row = 0; row < ALBUM_ART_GRID_SIZE; row += 1) {
+    for (let column = 0; column < ALBUM_ART_GRID_SIZE; column += 1) {
+      tilePromises.push(
+        sharp(squareImage)
+          .extract({
+            left: column * KEY_IMAGE_SIZE,
+            top: row * KEY_IMAGE_SIZE,
+            width: KEY_IMAGE_SIZE,
+            height: KEY_IMAGE_SIZE,
+          })
+          .png()
+          .toBuffer()
+          .then(
+            (tile) => `data:image/png;base64,${tile.toString("base64")}`,
+          ),
+      );
+    }
+  }
+
+  return Promise.all(tilePromises);
+}
+
+async function buildAlbumArtGrid(
+  thumbnail: string | undefined,
+): Promise<readonly string[]> {
+  const squareImage = thumbnail
+    ? await sharp(imageInput(thumbnail))
+        .rotate()
+        .resize(ALBUM_ART_CANVAS_SIZE, ALBUM_ART_CANVAS_SIZE, {
+          fit: "cover",
+          position: "center",
+        })
+        .png()
+        .toBuffer()
+    : await sharp(Buffer.from(buildBlankAlbumArtGridSvg())).png().toBuffer();
+
+  return sliceAlbumArtGrid(squareImage);
 }
 
 function getTextSvg(trackName: string, artist: string): string {
@@ -252,4 +322,75 @@ export async function createFallback(position: Position): Promise<string> {
 
   const result = await sharp(Buffer.from(svg)).png().toBuffer();
   return `data:image/png;base64,${result.toString("base64")}`;
+}
+
+/**
+ * Render one cover as 16 row-major key images for a 4x4 album-art mosaic.
+ * Concurrent requests for the same source share one Sharp render operation.
+ */
+export function renderAlbumArtGrid(
+  thumbnail: string | undefined,
+  sourceKey: string | null = thumbnail ?? null,
+): Promise<readonly string[]> {
+  if (
+    sourceKey === cachedGridSourceKey &&
+    thumbnail === cachedGridThumbnail &&
+    cachedGridTiles
+  ) {
+    return Promise.resolve(cachedGridTiles);
+  }
+  if (
+    sourceKey === pendingGridSourceKey &&
+    thumbnail === pendingGridThumbnail &&
+    pendingGridRender
+  ) {
+    return pendingGridRender;
+  }
+
+  pendingGridSourceKey = sourceKey;
+  pendingGridThumbnail = thumbnail;
+  const renderPromise = buildAlbumArtGrid(thumbnail).catch(() =>
+    buildAlbumArtGrid(undefined),
+  );
+  pendingGridRender = renderPromise;
+
+  renderPromise.then(
+    (tiles) => {
+      if (pendingGridRender !== renderPromise) return;
+      cachedGridSourceKey = sourceKey;
+      cachedGridThumbnail = thumbnail;
+      cachedGridTiles = tiles;
+      pendingGridSourceKey = undefined;
+      pendingGridThumbnail = undefined;
+      pendingGridRender = undefined;
+    },
+    () => {
+      if (pendingGridRender !== renderPromise) return;
+      pendingGridSourceKey = undefined;
+      pendingGridThumbnail = undefined;
+      pendingGridRender = undefined;
+    },
+  );
+
+  return renderPromise;
+}
+
+/** Map an aligned 4x4 block's physical key coordinates to a row-major tile. */
+export function albumArtGridTileIndex(
+  coordinates: { column: number; row: number } | undefined,
+): number | undefined {
+  if (
+    !coordinates ||
+    !Number.isInteger(coordinates.column) ||
+    !Number.isInteger(coordinates.row) ||
+    coordinates.column < 0 ||
+    coordinates.row < 0
+  ) {
+    return undefined;
+  }
+
+  return (
+    (coordinates.row % ALBUM_ART_GRID_SIZE) * ALBUM_ART_GRID_SIZE +
+    (coordinates.column % ALBUM_ART_GRID_SIZE)
+  );
 }
