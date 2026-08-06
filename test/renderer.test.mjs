@@ -140,6 +140,39 @@ test("renders a complete 4x4 album-art mosaic", async () => {
   assert.deepEqual(await centerPixel(15), [255, 255, 0]);
 });
 
+test("removes the Stream Deck XL gaps between visible key regions", async () => {
+  const keyRects = [];
+  for (let row = 0; row < 4; row += 1) {
+    for (let column = 0; column < 4; column += 1) {
+      keyRects.push(
+        `<rect x="${column * 128}" y="${row * 135}" width="96" height="96" fill="#0000ff"/>`,
+      );
+    }
+  }
+
+  const source = Buffer.from(`<svg width="480" height="501" xmlns="http://www.w3.org/2000/svg">
+    <rect width="480" height="501" fill="#ff00ff"/>
+    ${keyRects.join("\n")}
+  </svg>`);
+  const tiles = await renderAlbumArtGrid(
+    `data:image/svg+xml;base64,${source.toString("base64")}`,
+    "bezel-compensation-test",
+  );
+
+  for (const tile of tiles) {
+    const { data } = await sharp(imageBuffer(tile))
+      .removeAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    for (let offset = 0; offset < data.length; offset += 3) {
+      assert.deepEqual(
+        Array.from(data.subarray(offset, offset + 3)),
+        [0, 0, 255],
+      );
+    }
+  }
+});
+
 test("renders one shared 4x4 idle image when artwork is unavailable", async () => {
   const tiles = await renderAlbumArtGrid(undefined);
   assert.equal(tiles.length, 16);

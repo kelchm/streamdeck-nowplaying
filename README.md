@@ -89,7 +89,7 @@ A Stream Deck plugin that displays currently playing music with album art from a
 2. Drag it onto every key in an aligned 4×4 block: columns 1–4 or columns 5–8.
 3. Play a track with artwork. Each action automatically selects its tile from its physical key position.
 
-Any key in the mosaic toggles play/pause. The current cover remains visible while paused; when artwork is unavailable, the 16 keys display one shared idle image.
+Any key in the mosaic toggles play/pause. The current cover remains visible while paused; when artwork is unavailable, the 16 keys display one shared idle image. The renderer compensates for the physical gaps between Stream Deck XL keys so those hidden strips are removed from the artwork.
 
 ## Development
 
