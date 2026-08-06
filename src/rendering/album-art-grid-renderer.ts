@@ -1,34 +1,64 @@
 import sharp from "sharp";
 import { resolveImageInput } from "./image-source.js";
+import type { KeyGridLayout } from "./key-grid-layout.js";
 
-const GRID_SIZE = 4;
-const DEVICE_KEY_SIZE = 96;
-const OUTPUT_KEY_SIZE = 144;
+const MAX_CACHED_GRIDS = 8;
 
-// Stream Deck XL's official unit pixel layout places each 96x96 key image
-// behind a 32px horizontal gap and a 39px vertical gap. Rendering those gaps
-// into the source canvas and then skipping them provides bezel compensation.
-const HORIZONTAL_GAP = 32;
-const VERTICAL_GAP = 39;
-const VIRTUAL_WIDTH =
-  GRID_SIZE * DEVICE_KEY_SIZE + (GRID_SIZE - 1) * HORIZONTAL_GAP;
-const VIRTUAL_HEIGHT =
-  GRID_SIZE * DEVICE_KEY_SIZE + (GRID_SIZE - 1) * VERTICAL_GAP;
+interface CachedGrid {
+  readonly thumbnail: string | undefined;
+  readonly tiles: readonly string[];
+}
 
-let cachedSourceKey: string | null | undefined;
-let cachedThumbnail: string | undefined;
-let cachedTiles: readonly string[] | undefined;
-let pendingSourceKey: string | null | undefined;
-let pendingThumbnail: string | undefined;
-let pendingRender: Promise<readonly string[]> | undefined;
+interface PendingGrid {
+  readonly promise: Promise<readonly string[]>;
+  readonly thumbnail: string | undefined;
+}
 
-function buildIdleGridSvg(): string {
-  const centerX = VIRTUAL_WIDTH / 2;
-  const centerY = VIRTUAL_HEIGHT / 2;
-  const scale = VIRTUAL_WIDTH / 576;
+interface CanvasSize {
+  readonly height: number;
+  readonly width: number;
+}
 
-  return `<svg width="${VIRTUAL_WIDTH}" height="${VIRTUAL_HEIGHT}" xmlns="http://www.w3.org/2000/svg">
-  <rect width="${VIRTUAL_WIDTH}" height="${VIRTUAL_HEIGHT}" fill="#0b0b0b"/>
+const cachedGrids = new Map<string, CachedGrid>();
+const pendingGrids = new Map<string, PendingGrid>();
+
+function sum(values: readonly number[]): number {
+  return values.reduce((total, value) => total + value, 0);
+}
+
+export function keyGridCanvasSize(layout: KeyGridLayout): CanvasSize {
+  return {
+    width:
+      layout.columns * layout.keyWidth + sum(layout.columnGaps),
+    height: layout.rows * layout.keyHeight + sum(layout.rowGaps),
+  };
+}
+
+function axisOffsets(
+  count: number,
+  keySize: number,
+  gaps: readonly number[],
+): readonly number[] {
+  const offsets = [0];
+  for (let index = 0; index < count - 1; index += 1) {
+    const currentOffset = offsets[index];
+    const gap = gaps[index];
+    if (currentOffset === undefined || gap === undefined) {
+      throw new RangeError("Key-grid geometry is missing a seam");
+    }
+    offsets.push(currentOffset + keySize + gap);
+  }
+  return offsets;
+}
+
+function buildIdleGridSvg(layout: KeyGridLayout): string {
+  const { width, height } = keyGridCanvasSize(layout);
+  const centerX = width / 2;
+  const centerY = height / 2;
+  const scale = Math.min(width, height) / 576;
+
+  return `<svg width="${width}" height="${height}" xmlns="http://www.w3.org/2000/svg">
+  <rect width="${width}" height="${height}" fill="#0b0b0b"/>
   <circle cx="${centerX}" cy="${centerY}" r="${108 * scale}" fill="#181818" stroke="#343434" stroke-width="${10 * scale}"/>
   <path d="M ${centerX + 32 * scale} ${centerY - 84 * scale} L ${centerX + 90 * scale} ${centerY - 98 * scale}
            V ${centerY - 67 * scale} L ${centerX + 49 * scale} ${centerY - 57 * scale} V ${centerY + 53 * scale}
@@ -40,20 +70,39 @@ function buildIdleGridSvg(): string {
 </svg>`;
 }
 
-async function sliceGrid(squareImage: Buffer): Promise<readonly string[]> {
+async function sliceGrid(
+  canvas: Buffer,
+  layout: KeyGridLayout,
+): Promise<readonly string[]> {
+  const columnOffsets = axisOffsets(
+    layout.columns,
+    layout.keyWidth,
+    layout.columnGaps,
+  );
+  const rowOffsets = axisOffsets(
+    layout.rows,
+    layout.keyHeight,
+    layout.rowGaps,
+  );
   const tilePromises: Promise<string>[] = [];
 
-  for (let row = 0; row < GRID_SIZE; row += 1) {
-    for (let column = 0; column < GRID_SIZE; column += 1) {
+  for (let row = 0; row < layout.rows; row += 1) {
+    for (let column = 0; column < layout.columns; column += 1) {
+      const left = columnOffsets[column];
+      const top = rowOffsets[row];
+      if (left === undefined || top === undefined) {
+        throw new RangeError("Key-grid geometry is missing a key position");
+      }
+
       tilePromises.push(
-        sharp(squareImage)
+        sharp(canvas)
           .extract({
-            left: column * (DEVICE_KEY_SIZE + HORIZONTAL_GAP),
-            top: row * (DEVICE_KEY_SIZE + VERTICAL_GAP),
-            width: DEVICE_KEY_SIZE,
-            height: DEVICE_KEY_SIZE,
+            left,
+            top,
+            width: layout.keyWidth,
+            height: layout.keyHeight,
           })
-          .resize(OUTPUT_KEY_SIZE, OUTPUT_KEY_SIZE)
+          .resize(layout.outputKeyWidth, layout.outputKeyHeight)
           .png()
           .toBuffer()
           .then(
@@ -68,83 +117,75 @@ async function sliceGrid(squareImage: Buffer): Promise<readonly string[]> {
 
 async function buildGrid(
   thumbnail: string | undefined,
+  layout: KeyGridLayout,
 ): Promise<readonly string[]> {
-  const squareImage = thumbnail
+  const { width, height } = keyGridCanvasSize(layout);
+  const canvas = thumbnail
     ? await sharp(resolveImageInput(thumbnail))
         .rotate()
-        .resize(VIRTUAL_WIDTH, VIRTUAL_HEIGHT, {
+        .resize(width, height, {
           fit: "cover",
           position: "center",
         })
         .png()
         .toBuffer()
-    : await sharp(Buffer.from(buildIdleGridSvg())).png().toBuffer();
+    : await sharp(Buffer.from(buildIdleGridSvg(layout))).png().toBuffer();
 
-  return sliceGrid(squareImage);
+  return sliceGrid(canvas, layout);
 }
 
-/** Render one cover as 16 row-major key images for a 4x4 mosaic. */
+function renderCacheKey(
+  sourceKey: string | null,
+  layout: KeyGridLayout,
+): string {
+  return `${sourceKey ?? "idle"}\0${layout.cacheKey}`;
+}
+
+function cacheGrid(cacheKey: string, grid: CachedGrid): void {
+  cachedGrids.delete(cacheKey);
+  cachedGrids.set(cacheKey, grid);
+
+  while (cachedGrids.size > MAX_CACHED_GRIDS) {
+    const oldestKey = cachedGrids.keys().next().value as string | undefined;
+    if (oldestKey === undefined) return;
+    cachedGrids.delete(oldestKey);
+  }
+}
+
+/** Render one cover as row-major key images for the supplied physical grid. */
 export function renderAlbumArtGrid(
   thumbnail: string | undefined,
-  sourceKey: string | null = thumbnail ?? null,
+  sourceKey: string | null,
+  layout: KeyGridLayout,
 ): Promise<readonly string[]> {
-  if (
-    sourceKey === cachedSourceKey &&
-    thumbnail === cachedThumbnail &&
-    cachedTiles
-  ) {
-    return Promise.resolve(cachedTiles);
-  }
-  if (
-    sourceKey === pendingSourceKey &&
-    thumbnail === pendingThumbnail &&
-    pendingRender
-  ) {
-    return pendingRender;
+  const cacheKey = renderCacheKey(sourceKey, layout);
+  const cached = cachedGrids.get(cacheKey);
+  if (cached && cached.thumbnail === thumbnail) {
+    return Promise.resolve(cached.tiles);
   }
 
-  pendingSourceKey = sourceKey;
-  pendingThumbnail = thumbnail;
-  const renderPromise = buildGrid(thumbnail).catch(() => buildGrid(undefined));
-  pendingRender = renderPromise;
+  const pending = pendingGrids.get(cacheKey);
+  if (pending && pending.thumbnail === thumbnail) {
+    return pending.promise;
+  }
+
+  const renderPromise = buildGrid(thumbnail, layout).catch(() =>
+    buildGrid(undefined, layout),
+  );
+  pendingGrids.set(cacheKey, { promise: renderPromise, thumbnail });
 
   renderPromise.then(
     (tiles) => {
-      if (pendingRender !== renderPromise) return;
-      cachedSourceKey = sourceKey;
-      cachedThumbnail = thumbnail;
-      cachedTiles = tiles;
-      pendingSourceKey = undefined;
-      pendingThumbnail = undefined;
-      pendingRender = undefined;
+      if (pendingGrids.get(cacheKey)?.promise !== renderPromise) return;
+      pendingGrids.delete(cacheKey);
+      cacheGrid(cacheKey, { thumbnail, tiles });
     },
     () => {
-      if (pendingRender !== renderPromise) return;
-      pendingSourceKey = undefined;
-      pendingThumbnail = undefined;
-      pendingRender = undefined;
+      if (pendingGrids.get(cacheKey)?.promise === renderPromise) {
+        pendingGrids.delete(cacheKey);
+      }
     },
   );
 
   return renderPromise;
-}
-
-/** Map an aligned 4x4 block's physical key coordinates to a row-major tile. */
-export function albumArtGridTileIndex(
-  coordinates: { column: number; row: number } | undefined,
-): number | undefined {
-  if (
-    !coordinates ||
-    !Number.isInteger(coordinates.column) ||
-    !Number.isInteger(coordinates.row) ||
-    coordinates.column < 0 ||
-    coordinates.row < 0
-  ) {
-    return undefined;
-  }
-
-  return (
-    (coordinates.row % GRID_SIZE) * GRID_SIZE +
-    (coordinates.column % GRID_SIZE)
-  );
 }

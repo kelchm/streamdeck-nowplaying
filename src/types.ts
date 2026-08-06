@@ -12,6 +12,8 @@ type JsonValue =
 
 export type LcdPosition = "left" | "right";
 
+export type AlbumArtGridDimension = 2 | 3 | 4;
+
 export interface LcdSettings {
   [key: string]: JsonValue;
   position?: LcdPosition;

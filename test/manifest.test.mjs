@@ -20,3 +20,11 @@ test("keeps package and four-part manifest versions aligned", () => {
 test("builds the configured plugin entrypoint", () => {
   assert.equal(existsSync(manifest.CodePath), true);
 });
+
+test("ships each configured property inspector", () => {
+  for (const action of manifest.Actions) {
+    if (action.PropertyInspectorPath) {
+      assert.equal(existsSync(action.PropertyInspectorPath), true);
+    }
+  }
+});

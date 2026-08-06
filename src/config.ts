@@ -1,5 +1,7 @@
 export const ACTION_IDS = {
-  albumArtGrid: "com.streamdeck.nowplaying.album-art-grid",
+  albumArtGrid2x2: "com.streamdeck.nowplaying.album-art-grid-2x2",
+  albumArtGrid3x3: "com.streamdeck.nowplaying.album-art-grid-3x3",
+  albumArtGrid4x4: "com.streamdeck.nowplaying.album-art-grid",
   lcd: "com.streamdeck.nowplaying.lcd",
   nowPlaying: "com.streamdeck.nowplaying.display",
 } as const;

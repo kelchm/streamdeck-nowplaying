@@ -4,19 +4,24 @@ import {
   type WillAppearEvent,
   type WillDisappearEvent,
 } from "@elgato/streamdeck";
-import { ACTION_IDS } from "../config.js";
+import type { AlbumArtGridDimension } from "../types.js";
 import type { ActionCoordinator } from "./action-coordinator.js";
 
 export class AlbumArtGridAction extends SingletonAction {
-  public override readonly manifestId = ACTION_IDS.albumArtGrid;
-
-  public constructor(private readonly coordinator: ActionCoordinator) {
+  public constructor(
+    private readonly coordinator: ActionCoordinator,
+    public override readonly manifestId: string,
+    private readonly dimension: AlbumArtGridDimension,
+  ) {
     super();
   }
 
   public override async onWillAppear(ev: WillAppearEvent): Promise<void> {
     if (!ev.action.isKey()) return;
-    await this.coordinator.addAlbumArtGridAction(ev.action);
+    await this.coordinator.addAlbumArtGridAction(
+      ev.action,
+      this.dimension,
+    );
   }
 
   public override async onWillDisappear(
