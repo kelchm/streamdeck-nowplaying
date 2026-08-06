@@ -1,7 +1,7 @@
 {
   "$schema": "https://schemas.elgato.com/streamdeck/plugins/manifest.json",
   "Name": "Now Playing",
-  "Version": "1.0.0",
+  "Version": "1.1.0.0",
   "Author": "Your Name",
   "Actions": [
     {
@@ -40,7 +40,7 @@
   "Icon": "assets/plugin",
   "SDKVersion": 2,
   "Software": {
-    "MinimumVersion": "6.4"
+    "MinimumVersion": "6.7"
   },
   "OS": [
     {

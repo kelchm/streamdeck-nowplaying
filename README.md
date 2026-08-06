@@ -1,6 +1,6 @@
 # Stream Deck Now Playing Plugin
 
-A Stream Deck plugin that displays currently playing music with album art from any media player on Windows, macOS, or Linux.
+A Stream Deck plugin that displays currently playing music with album art from any media player on Windows or macOS.
 
 ## Current Status
 
@@ -23,7 +23,7 @@ A Stream Deck plugin that displays currently playing music with album art from a
 
 ## Requirements
 
-- Stream Deck software (version 6.0 or later)
+- Stream Deck software (version 6.7 or later)
 - Node.js 20+ (automatically handled by Stream Deck)
 - A media player that supports system media controls
 
@@ -90,13 +90,16 @@ A Stream Deck plugin that displays currently playing music with album art from a
 streamdeck-nowplaying/
 ├── manifest.json          # Plugin manifest for Stream Deck
 ├── src/
-│   └── plugin.js         # Main plugin code
+│   ├── plugin.ts         # Main plugin code
+│   └── renderer.ts       # LCD renderer
 ├── assets/               # Icons and images
-│   ├── action.svg
-│   ├── category.svg
-│   └── plugin.svg
-├── bin/                  # Built plugin files
-├── build.js              # Build script
+│   ├── action.png
+│   ├── category.png
+│   └── plugin.png
+├── bin/                  # Compiled plugin files
+├── scripts/              # Portable build/install helpers
+├── test/                 # Renderer and dependency smoke tests
+├── tsconfig.json         # TypeScript build configuration
 └── package.json
 ```
 
@@ -106,10 +109,7 @@ streamdeck-nowplaying/
 # Build once
 npm run build
 
-# Watch for changes and rebuild
-npm run watch
-
-# Test the plugin code directly
+# Rebuild and run the automated tests
 npm test
 ```
 
@@ -129,7 +129,6 @@ The plugin subscribes to media events and updates the Stream Deck key in real-ti
 Works with any player that integrates with the system media controls:
 - **Windows**: Spotify, iTunes, Windows Media Player, Groove Music, VLC, etc.
 - **macOS**: Spotify, Apple Music, iTunes, VLC, etc.
-- **Linux**: Spotify, Rhythmbox, VLC, and MPRIS-compatible players
 
 ## Troubleshooting
 
