@@ -3,11 +3,13 @@ import test from "node:test";
 import sharp from "sharp";
 import {
   albumArtGridTileIndex,
-  createBlank,
-  createFallback,
-  render,
   renderAlbumArtGrid,
-} from "../bin/renderer.js";
+} from "../bin/rendering/album-art-grid-renderer.js";
+import {
+  renderFallbackLcd,
+  renderIdleLcd,
+  renderLcd,
+} from "../bin/rendering/lcd-renderer.js";
 
 const track = {
   trackName: "Midnight & <City>",
@@ -33,10 +35,7 @@ function imageBuffer(dataUrl) {
 }
 
 test("renders both halves of the contiguous LCD canvas", async () => {
-  const [left, right] = await Promise.all([
-    render(track, "left"),
-    render(track, "right"),
-  ]);
+  const { left, right } = await renderLcd(track);
 
   for (const image of [left, right]) {
     assert.match(image, /^data:image\/jpeg;base64,/);
@@ -61,10 +60,11 @@ test("renders both halves of the contiguous LCD canvas", async () => {
 });
 
 test("right dial continues rather than restarting short metadata", async () => {
-  const image = await render(
-    { ...track, trackName: "A", artist: ["B"] },
-    "right",
-  );
+  const { right: image } = await renderLcd({
+    ...track,
+    trackName: "A",
+    artist: ["B"],
+  });
   const { data, info } = await sharp(imageBuffer(image))
     .raw()
     .toBuffer({ resolveWithObject: true });
@@ -89,11 +89,8 @@ test("right dial continues rather than restarting short metadata", async () => {
 });
 
 test("renders complete idle and fallback states", async () => {
-  for (const position of ["left", "right"]) {
-    for (const image of [
-      await createBlank(position),
-      await createFallback(position),
-    ]) {
+  for (const images of [await renderIdleLcd(), await renderFallbackLcd()]) {
+    for (const image of Object.values(images)) {
       const metadata = await imageMetadata(image);
       assert.equal(metadata.width, 200);
       assert.equal(metadata.height, 100);
@@ -102,10 +99,10 @@ test("renders complete idle and fallback states", async () => {
 });
 
 test("clamps over-duration progress without failing", async () => {
-  const image = await render(
-    { ...track, trackProgress: track.trackDuration * 2 },
-    "right",
-  );
+  const { right: image } = await renderLcd({
+    ...track,
+    trackProgress: track.trackDuration * 2,
+  });
   assert.match(image, /^data:image\/jpeg;base64,/);
 });
 

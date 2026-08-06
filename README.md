@@ -99,20 +99,24 @@ Any key in the mosaic toggles play/pause. The current cover remains visible whil
 streamdeck-nowplaying/
 ├── manifest.json          # Plugin manifest for Stream Deck
 ├── src/
-│   ├── plugin.ts         # Main plugin code
-│   └── renderer.ts       # LCD and album-art renderers
+│   ├── actions/          # SDK actions and render coordination
+│   ├── media/            # Native media lifecycle and timeline logic
+│   ├── rendering/        # LCD, key-grid, and image renderers
+│   ├── config.ts         # Action IDs and runtime constants
+│   ├── plugin.ts         # Plugin composition and registration
+│   └── types.ts          # Shared TypeScript types
 ├── assets/               # Icons and images
 │   ├── action.png
 │   ├── category.png
 │   └── plugin.png
 ├── bin/                  # Compiled plugin files
 ├── scripts/              # Portable build/install helpers
-├── test/                 # Renderer and dependency smoke tests
+├── test/                 # Unit, renderer, and dependency smoke tests
 ├── tsconfig.json         # TypeScript build configuration
 └── package.json
 ```
 
-### Build & Watch
+### Build and Test
 
 ```bash
 # Build once
@@ -128,7 +132,12 @@ The plugin uses:
 - **node-nowplaying**: A cross-platform Node.js library that monitors system media players
 - **@elgato/streamdeck**: Official Elgato Stream Deck SDK for Node.js
 
-The plugin subscribes to media events and updates the Stream Deck key in real-time with:
+The runtime is organized around three responsibilities:
+- **Actions** translate Stream Deck SDK events into application operations.
+- **Media** owns the native subscription, playback commands, and timeline projection.
+- **Rendering** creates paired LCD images and cached 4×4 album-art tiles.
+
+The render coordinator serializes and throttles updates so stale artwork or metadata cannot overwrite a newer track. It updates Stream Deck in real-time with:
 - Current track information (title, artist, album)
 - Album artwork (automatically fetched as base64 thumbnail)
 - Playback state (playing/paused)

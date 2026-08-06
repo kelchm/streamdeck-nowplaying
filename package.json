@@ -7,7 +7,7 @@
     "build": "tsc",
     "clean": "node scripts/clean.cjs",
     "rebuild": "npm run clean && npm run build",
-    "test": "npm run rebuild && node --test test/renderer.test.mjs test/native-loader.test.mjs",
+    "test": "npm run rebuild && node --test",
     "postinstall": "node scripts/install-nowplaying-binding.cjs"
   },
   "keywords": [
@@ -16,7 +16,7 @@
     "music",
     "media"
   ],
-  "author": "",
+  "author": "Matthew Kelch",
   "license": "MIT",
   "type": "module",
   "dependencies": {
