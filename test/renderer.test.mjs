@@ -7,6 +7,7 @@ import {
   renderAlbumArtGrid,
 } from "../bin/rendering/album-art-grid-renderer.js";
 import {
+  findCompleteKeyGridOrigin,
   keyGridTileIndex,
   resolveKeyGridLayout,
 } from "../bin/rendering/key-grid-layout.js";
@@ -36,8 +37,18 @@ const streamDeckXl = {
   size: { columns: 8, rows: 4 },
 };
 
-function requireLayout(device, coordinates, gridSize = albumArtGridSize) {
-  const layout = resolveKeyGridLayout(device, coordinates, gridSize);
+function requireLayout(
+  device,
+  coordinates,
+  gridSize = albumArtGridSize,
+  origin = { column: 0, row: 0 },
+) {
+  const layout = resolveKeyGridLayout(
+    device,
+    coordinates,
+    gridSize,
+    origin,
+  );
   assert.ok(layout, "expected the grid to fit on the device");
   return layout;
 }
@@ -210,7 +221,12 @@ test("renders one shared 4x4 idle image when artwork is unavailable", async () =
 });
 
 test("maps both aligned Stream Deck XL halves to the same tile layout", () => {
-  const rightLayout = requireLayout(streamDeckXl, { column: 4, row: 0 });
+  const rightLayout = requireLayout(
+    streamDeckXl,
+    { column: 4, row: 0 },
+    albumArtGridSize,
+    { column: 4, row: 0 },
+  );
   for (let row = 0; row < 4; row += 1) {
     for (let column = 0; column < 4; column += 1) {
       const expected = row * 4 + column;
@@ -238,6 +254,8 @@ test("uses the Stream Deck + XL's non-uniform physical seams", async () => {
       type: DeviceType.StreamDeckPlusXL,
       size: { columns: 9, rows: 4 },
     },
+    { column: 4, row: 0 },
+    albumArtGridSize,
     { column: 4, row: 0 },
   );
 
@@ -290,6 +308,7 @@ test("supports arbitrary grid sizes with a no-gap unknown-device fallback", asyn
     },
     { column: 3, row: 2 },
     { columns: 3, rows: 2 },
+    { column: 3, row: 2 },
   );
 
   assert.deepEqual(layout.columnGaps, [0, 0]);
@@ -334,6 +353,7 @@ test("resolves published key geometry for smaller Stream Deck models", () => {
     },
     { column: 3, row: 1 },
     { columns: 2, rows: 2 },
+    { column: 2, row: 0 },
   );
   assert.equal(streamDeckPlus.keyWidth, 120);
   assert.deepEqual(streamDeckPlus.columnGaps, [99]);
@@ -346,6 +366,7 @@ test("resolves published key geometry for smaller Stream Deck models", () => {
     },
     { column: 3, row: 1 },
     { columns: 2, rows: 2 },
+    { column: 2, row: 0 },
   );
   assert.equal(neo.keyWidth, 96);
   assert.deepEqual(neo.columnGaps, [32]);
@@ -360,7 +381,107 @@ test("rejects a grid that would overflow the device edge", () => {
     },
     { column: 8, row: 0 },
     albumArtGridSize,
+    { column: 8, row: 0 },
   );
 
   assert.equal(layout, undefined);
+});
+
+function rectangleCoordinates(origin, size) {
+  const coordinates = [];
+  for (let row = 0; row < size.rows; row += 1) {
+    for (let column = 0; column < size.columns; column += 1) {
+      coordinates.push({
+        column: origin.column + column,
+        row: origin.row + row,
+      });
+    }
+  }
+  return coordinates;
+}
+
+test("discovers arbitrary origins for mixed-size grids on one page", () => {
+  const deviceSize = { columns: 8, rows: 4 };
+  const fourByFourSize = { columns: 4, rows: 4 };
+  const twoByTwoSize = { columns: 2, rows: 2 };
+  const fourByFourCoordinates = rectangleCoordinates(
+    { column: 0, row: 0 },
+    fourByFourSize,
+  );
+  const twoByTwoCoordinates = rectangleCoordinates(
+    { column: 5, row: 1 },
+    twoByTwoSize,
+  );
+
+  assert.deepEqual(
+    findCompleteKeyGridOrigin(
+      deviceSize,
+      { column: 2, row: 3 },
+      fourByFourSize,
+      fourByFourCoordinates,
+    ),
+    { column: 0, row: 0 },
+  );
+  assert.deepEqual(
+    findCompleteKeyGridOrigin(
+      deviceSize,
+      { column: 6, row: 2 },
+      twoByTwoSize,
+      twoByTwoCoordinates,
+    ),
+    { column: 5, row: 1 },
+  );
+});
+
+test("discovers a complete 3x3 grid beginning at column two", () => {
+  const gridSize = { columns: 3, rows: 3 };
+  const coordinates = rectangleCoordinates(
+    { column: 2, row: 0 },
+    gridSize,
+  );
+
+  assert.deepEqual(
+    findCompleteKeyGridOrigin(
+      { columns: 8, rows: 4 },
+      { column: 3, row: 1 },
+      gridSize,
+      coordinates,
+    ),
+    { column: 2, row: 0 },
+  );
+});
+
+test("keeps adjacent staggered grids as separate mosaics", () => {
+  const gridSize = { columns: 2, rows: 2 };
+  const coordinates = [
+    ...rectangleCoordinates({ column: 0, row: 0 }, gridSize),
+    ...rectangleCoordinates({ column: 2, row: 1 }, gridSize),
+  ];
+
+  assert.deepEqual(
+    findCompleteKeyGridOrigin(
+      { columns: 8, rows: 4 },
+      { column: 3, row: 2 },
+      gridSize,
+      coordinates,
+    ),
+    { column: 2, row: 1 },
+  );
+});
+
+test("rejects incomplete grids instead of duplicating their tiles", () => {
+  assert.equal(
+    findCompleteKeyGridOrigin(
+      { columns: 8, rows: 4 },
+      { column: 6, row: 1 },
+      { columns: 2, rows: 2 },
+      [
+        { column: 6, row: 0 },
+        { column: 6, row: 1 },
+        { column: 6, row: 2 },
+        { column: 6, row: 3 },
+      ],
+    ),
+    undefined,
+  );
 });

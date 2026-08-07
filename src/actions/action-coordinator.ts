@@ -5,6 +5,7 @@ import { NowPlayingSession } from "../media/now-playing-session.js";
 import { trackIdentity } from "../media/timeline.js";
 import { renderAlbumArtGrid } from "../rendering/album-art-grid-renderer.js";
 import {
+  findCompleteKeyGridOrigin,
   keyGridTileIndex,
   resolveKeyGridLayout,
   type KeyGridLayout,
@@ -102,30 +103,45 @@ export class ActionCoordinator {
     await this.mediaSession.activate();
 
     const snapshot = this.mediaSession.getSnapshot();
-    const layout = this.getAlbumArtGridLayout(action);
-    try {
-      const updated = await this.updateAlbumArtGridAction(
-        action,
-        snapshot,
-        layout,
+    if (
+      !action.coordinates ||
+      action.device.size.columns < dimension ||
+      action.device.size.rows < dimension
+    ) {
+      this.logger.warn(
+        `Album Art ${dimension}x${dimension} does not fit this key or device`,
       );
-      if (updated && layout) {
-        this.albumArtGridCacheStates.set(
-          action.id,
-          this.getAlbumArtGridCacheState(snapshot.track, layout.cacheKey),
-        );
-      }
-    } catch (error) {
-      this.albumArtGridCacheStates.delete(action.id);
-      this.logger.error("Album Art Grid update error:", error);
+      await action.showAlert();
     }
+
+    await this.updateAlbumArtGridActions(
+      snapshot,
+      Array.from(this.albumArtGridActions.values()).filter(
+        (candidate) =>
+          candidate.device.id === action.device.id &&
+          this.albumArtGridDimensions.get(candidate.id) === dimension,
+      ),
+    );
   }
 
   public async removeAlbumArtGridAction(actionId: string): Promise<void> {
+    const action = this.albumArtGridActions.get(actionId);
+    const dimension = this.albumArtGridDimensions.get(actionId);
     this.albumArtGridActions.delete(actionId);
     this.albumArtGridDimensions.delete(actionId);
     this.albumArtGridCacheStates.delete(actionId);
     this.forgetActionUpdate(actionId);
+
+    if (action && dimension) {
+      await this.updateAlbumArtGridActions(
+        this.mediaSession.getSnapshot(),
+        Array.from(this.albumArtGridActions.values()).filter(
+          (candidate) =>
+            candidate.device.id === action.device.id &&
+            this.albumArtGridDimensions.get(candidate.id) === dimension,
+        ),
+      );
+    }
     await this.deactivateIfUnused();
   }
 
@@ -312,10 +328,29 @@ export class ActionCoordinator {
   ): KeyGridLayout | undefined {
     const dimension = this.albumArtGridDimensions.get(action.id);
     if (!dimension) return undefined;
+    const gridSize = { columns: dimension, rows: dimension };
+    const peerCoordinates = Array.from(
+      this.albumArtGridActions.values(),
+    )
+      .filter(
+        (candidate) =>
+          candidate.device.id === action.device.id &&
+          this.albumArtGridDimensions.get(candidate.id) === dimension,
+      )
+      .map((candidate) => candidate.coordinates);
+    const origin = findCompleteKeyGridOrigin(
+      action.device.size,
+      action.coordinates,
+      gridSize,
+      peerCoordinates,
+    );
+    if (!origin) return undefined;
+
     return resolveKeyGridLayout(
       action.device,
       action.coordinates,
-      { columns: dimension, rows: dimension },
+      gridSize,
+      origin,
     );
   }
 
@@ -363,18 +398,22 @@ export class ActionCoordinator {
     snapshot: MediaSnapshot,
     layout: KeyGridLayout | undefined = this.getAlbumArtGridLayout(action),
   ): Promise<boolean> {
+    const generation = this.beginActionUpdate(action.id);
+    const isCurrent = () =>
+      this.isSnapshotCurrent(snapshot.revision) &&
+      this.isActionUpdateCurrent(action.id, generation) &&
+      this.albumArtGridActions.has(action.id);
     const tileIndex = layout
       ? keyGridTileIndex(action.coordinates, layout)
       : undefined;
     if (!layout || tileIndex === undefined) {
-      this.logger.warn(
-        "Album Art Grid must be placed inside a complete aligned key block that fits the device",
-      );
-      await action.showAlert();
+      if (!isCurrent()) return false;
+      await action.setTitle("");
+      if (!isCurrent()) return false;
+      await action.setImage(ACTION_IMAGE_PATH);
       return false;
     }
 
-    const generation = this.beginActionUpdate(action.id);
     const state = this.getAlbumArtGridCacheState(
       snapshot.track,
       layout.cacheKey,
@@ -384,11 +423,6 @@ export class ActionCoordinator {
       state.sourceKey,
       layout,
     );
-    const isCurrent = () =>
-      this.isSnapshotCurrent(snapshot.revision) &&
-      this.isActionUpdateCurrent(action.id, generation) &&
-      this.albumArtGridActions.has(action.id);
-
     if (!isCurrent()) return false;
     await action.setTitle("");
     if (!isCurrent()) return false;
@@ -396,6 +430,45 @@ export class ActionCoordinator {
     if (!tile) throw new RangeError("Album-art grid tile is unavailable");
     await action.setImage(tile);
     return isCurrent();
+  }
+
+  private async updateAlbumArtGridActions(
+    snapshot: MediaSnapshot,
+    actions: Iterable<KeyAction> = this.albumArtGridActions.values(),
+  ): Promise<void> {
+    await Promise.all(
+      Array.from(actions).map(async (action) => {
+        const layout = this.getAlbumArtGridLayout(action);
+        const albumArtGridState = this.getAlbumArtGridCacheState(
+          snapshot.track,
+          layout?.cacheKey ?? "invalid",
+        );
+        if (
+          this.albumArtGridCacheMatches(
+            this.albumArtGridCacheStates.get(action.id),
+            albumArtGridState,
+          )
+        ) {
+          return;
+        }
+
+        try {
+          const updated = await this.updateAlbumArtGridAction(
+            action,
+            snapshot,
+            layout,
+          );
+          if (updated) {
+            this.albumArtGridCacheStates.set(action.id, albumArtGridState);
+          } else {
+            this.albumArtGridCacheStates.delete(action.id);
+          }
+        } catch (error) {
+          this.albumArtGridCacheStates.delete(action.id);
+          this.logger.error("Album Art Grid update error:", error);
+        }
+      }),
+    );
   }
 
   private async createLcdImages(
@@ -461,42 +534,11 @@ export class ActionCoordinator {
       }
     });
 
-    const albumArtGridUpdates = Array.from(
-      this.albumArtGridActions.values(),
-    ).map(async (action) => {
-      const layout = this.getAlbumArtGridLayout(action);
-      const albumArtGridState = this.getAlbumArtGridCacheState(
-        snapshot.track,
-        layout?.cacheKey ?? "invalid",
-      );
-      if (
-        this.albumArtGridCacheMatches(
-          this.albumArtGridCacheStates.get(action.id),
-          albumArtGridState,
-        )
-      ) {
-        return;
-      }
-
-      try {
-        const updated = await this.updateAlbumArtGridAction(
-          action,
-          snapshot,
-          layout,
-        );
-        if (updated) {
-          this.albumArtGridCacheStates.set(action.id, albumArtGridState);
-        }
-      } catch (error) {
-        this.albumArtGridCacheStates.delete(action.id);
-        this.logger.error("Album Art Grid update error:", error);
-      }
-    });
-
+    const albumArtGridUpdate = this.updateAlbumArtGridActions(snapshot);
     const lcdUpdate = this.updateAllLcdActions(snapshot);
     await Promise.all([
       ...nowPlayingUpdates,
-      ...albumArtGridUpdates,
+      albumArtGridUpdate,
       lcdUpdate,
     ]);
   }
