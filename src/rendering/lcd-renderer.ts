@@ -1,6 +1,6 @@
 import sharp, { type OverlayOptions } from "sharp";
 import type { NowPlayingMessage } from "node-nowplaying";
-import type { LcdPosition } from "../types.js";
+import type { LcdPane } from "./lcd-layout.js";
 import { resolveImageInput } from "./image-source.js";
 
 const FULL_WIDTH = 400;
@@ -154,13 +154,13 @@ async function composeCanvas(composites: OverlayOptions[]): Promise<Buffer> {
 
 async function cropDial(
   fullCanvas: Buffer,
-  position: LcdPosition,
+  pane: LcdPane,
 ): Promise<string> {
   const result = await sharp(fullCanvas, {
     raw: { width: FULL_WIDTH, height: LCD_HEIGHT, channels: 3 },
   })
     .extract({
-      left: position === "left" ? 0 : DIAL_WIDTH,
+      left: pane === "left" ? 0 : DIAL_WIDTH,
       top: 0,
       width: DIAL_WIDTH,
       height: LCD_HEIGHT,
@@ -227,10 +227,10 @@ export async function renderIdleLcd(): Promise<LcdImages> {
 
 export async function renderFallbackLcd(): Promise<LcdImages> {
   const renderFallback = async (
-    position: LcdPosition,
+    pane: LcdPane,
   ): Promise<string> => {
-    const message = position === "left" ? "\u266A" : "No Track";
-    const fontSize = position === "left" ? 40 : 14;
+    const message = pane === "left" ? "\u266A" : "No Track";
+    const fontSize = pane === "left" ? 40 : 14;
     const svg = `<svg width="${DIAL_WIDTH}" height="${LCD_HEIGHT}" xmlns="http://www.w3.org/2000/svg">
   <rect width="${DIAL_WIDTH}" height="${LCD_HEIGHT}" fill="black"/>
   <text x="100" y="55" font-family="Arial" font-size="${fontSize}" fill="#666666" text-anchor="middle">${message}</text>

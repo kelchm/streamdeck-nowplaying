@@ -83,6 +83,15 @@ A Stream Deck plugin that displays currently playing music with album art from a
 
 **Press the key** to toggle play/pause
 
+### Encoder LCD
+
+Place the **Now Playing - LCD** action on two encoder slots. The plugin
+automatically assigns the left and right portions of the visualization from
+their physical order, regardless of which action was added first or which
+encoder columns they occupy. Additional instances form subsequent pairs.
+
+Rotate either encoder to seek through the current track.
+
 ### Album Art Grid
 
 1. Find **Album Art 2x2**, **Album Art 3x3**, or **Album Art 4x4** in the Media category and choose a size that fits your device.

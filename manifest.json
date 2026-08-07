@@ -20,12 +20,11 @@
       "Name": "Now Playing - LCD",
       "UUID": "com.streamdeck.nowplaying.lcd",
       "Icon": "assets/action",
-      "Tooltip": "Display currently playing song on LCD screen. Use two instances: one for Left (album art), one for Right (track info)",
+      "Tooltip": "Display the current song across two encoder LCD panels; sides are assigned automatically",
       "Controllers": ["Encoder"],
       "Encoder": {
         "layout": "layouts/nowplaying.json"
       },
-      "PropertyInspectorPath": "inspector/lcd-inspector.html",
       "States": [
         {
           "Image": "assets/action"

@@ -16,10 +16,12 @@ import {
   renderLcd,
   type LcdImages,
 } from "../rendering/lcd-renderer.js";
+import {
+  resolveLcdPaneAssignments,
+  type LcdPane,
+} from "../rendering/lcd-layout.js";
 import type {
   AlbumArtGridDimension,
-  LcdPosition,
-  LcdSettings,
   MediaSnapshot,
   PluginLogger,
 } from "../types.js";
@@ -31,9 +33,9 @@ interface AlbumArtGridCacheState {
 }
 
 interface LcdUpdate {
-  action: DialAction<LcdSettings>;
+  action: DialAction;
   generation: number;
-  position: LcdPosition;
+  pane: LcdPane;
 }
 
 export class ActionCoordinator {
@@ -43,8 +45,7 @@ export class ActionCoordinator {
     string,
     AlbumArtGridDimension
   >();
-  private readonly lcdActions = new Map<string, DialAction<LcdSettings>>();
-  private readonly lcdPositions = new Map<string, LcdPosition>();
+  private readonly lcdActions = new Map<string, DialAction>();
 
   private readonly nowPlayingCacheKeys = new Map<string, string>();
   private readonly albumArtGridCacheStates = new Map<
@@ -145,46 +146,26 @@ export class ActionCoordinator {
     await this.deactivateIfUnused();
   }
 
-  public async addLcdAction(
-    action: DialAction<LcdSettings>,
-    position: LcdPosition,
-  ): Promise<void> {
+  public async addLcdAction(action: DialAction): Promise<void> {
     this.lcdActions.set(action.id, action);
-    this.lcdPositions.set(action.id, position);
     this.ensureProgressTimer();
     await this.mediaSession.activate();
-    try {
-      await this.updateLcdAction(
-        action,
-        position,
-        this.mediaSession.getSnapshot(),
-      );
-    } catch (error) {
-      this.logger.error("LCD update error:", error);
-    }
-  }
-
-  public async updateLcdPosition(
-    action: DialAction<LcdSettings>,
-    position: LcdPosition,
-  ): Promise<void> {
-    if (!this.lcdActions.has(action.id)) return;
-    this.lcdPositions.set(action.id, position);
-    try {
-      await this.updateLcdAction(
-        action,
-        position,
-        this.mediaSession.getSnapshot(),
-      );
-    } catch (error) {
-      this.logger.error("LCD update error:", error);
-    }
+    await this.updateLcdActionsForDevice(
+      action.device.id,
+      this.mediaSession.getSnapshot(),
+    );
   }
 
   public async removeLcdAction(actionId: string): Promise<void> {
+    const deviceId = this.lcdActions.get(actionId)?.device.id;
     this.lcdActions.delete(actionId);
-    this.lcdPositions.delete(actionId);
     this.forgetActionUpdate(actionId);
+    if (deviceId) {
+      await this.updateLcdActionsForDevice(
+        deviceId,
+        this.mediaSession.getSnapshot(),
+      );
+    }
     this.stopProgressTimerIfUnused();
     await this.deactivateIfUnused();
   }
@@ -497,21 +478,17 @@ export class ActionCoordinator {
       return;
     }
 
-    await update.action.setFeedback({ image: images[update.position] });
+    await update.action.setFeedback({ image: images[update.pane] });
   }
 
-  private async updateLcdAction(
-    action: DialAction<LcdSettings>,
-    position: LcdPosition,
-    snapshot: MediaSnapshot,
-  ): Promise<void> {
-    const update: LcdUpdate = {
-      action,
-      generation: this.beginActionUpdate(action.id),
-      position,
-    };
-    const images = await this.createLcdImages(snapshot.track);
-    await this.setLcdImage(update, images, snapshot.revision);
+  private getLcdPaneAssignments(): ReadonlyMap<string, LcdPane> {
+    return resolveLcdPaneAssignments(
+      Array.from(this.lcdActions.values(), (action) => ({
+        actionId: action.id,
+        deviceId: action.device.id,
+        column: action.coordinates.column,
+      })),
+    );
   }
 
   private async updateAllActions(snapshot: MediaSnapshot): Promise<void> {
@@ -544,13 +521,38 @@ export class ActionCoordinator {
   }
 
   private async updateAllLcdActions(snapshot: MediaSnapshot): Promise<void> {
-    const updates: LcdUpdate[] = Array.from(this.lcdActions.values()).map(
-      (action) => ({
+    await this.updateLcdActions(snapshot, this.lcdActions.values());
+  }
+
+  private async updateLcdActionsForDevice(
+    deviceId: string,
+    snapshot: MediaSnapshot,
+  ): Promise<void> {
+    await this.updateLcdActions(
+      snapshot,
+      Array.from(this.lcdActions.values()).filter(
+        (action) => action.device.id === deviceId,
+      ),
+    );
+  }
+
+  private async updateLcdActions(
+    snapshot: MediaSnapshot,
+    actions: Iterable<DialAction>,
+  ): Promise<void> {
+    const paneAssignments = this.getLcdPaneAssignments();
+    const updates: LcdUpdate[] = Array.from(actions, (action) => {
+      const pane = paneAssignments.get(action.id);
+      if (!pane) {
+        throw new RangeError("LCD pane assignment is unavailable");
+      }
+
+      return {
         action,
         generation: this.beginActionUpdate(action.id),
-        position: this.lcdPositions.get(action.id) ?? "left",
-      }),
-    );
+        pane,
+      };
+    });
     if (updates.length === 0) return;
 
     const images = await this.createLcdImages(snapshot.track);
