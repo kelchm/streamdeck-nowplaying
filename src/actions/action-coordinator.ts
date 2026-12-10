@@ -1,4 +1,4 @@
-import type { DialAction, KeyAction } from "@elgato/streamdeck";
+import type { DialRotateEvent, KeyDownEvent } from "@elgato/streamdeck";
 import type { NowPlayingMessage } from "node-nowplaying";
 import { ACTION_IMAGE_PATH, RENDER_INTERVAL_MS } from "../config.js";
 import { NowPlayingSession } from "../media/now-playing-session.js";
@@ -25,6 +25,9 @@ import type {
   MediaSnapshot,
   PluginLogger,
 } from "../types.js";
+
+type KeyAction = KeyDownEvent["action"];
+type DialAction = DialRotateEvent["action"];
 
 interface AlbumArtGridCacheState {
   layoutKey: string;
