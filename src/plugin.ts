@@ -20,6 +20,4 @@ streamDeck.actions.registerAction(
 );
 streamDeck.actions.registerAction(new LcdAction(coordinator));
 
-// SDK v3's default settings behavior requires Stream Deck 7.1.
-streamDeck.settings.useLegacySettingsBehavior = true;
 await streamDeck.connect();

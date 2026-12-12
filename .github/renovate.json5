@@ -11,6 +11,12 @@
   },
   packageRules: [
     {
+      // Follow the Node major selected in the Stream Deck manifest.
+      matchFileNames: [".github/workflows/ci.yml", "mise.toml", "package.json"],
+      matchDepNames: ["node", "@types/node"],
+      allowedVersions: "24.x",
+    },
+    {
       matchManagers: ["github-actions"],
       groupName: "actions",
     },

@@ -24,13 +24,14 @@ A Stream Deck plugin that displays currently playing music with album art from a
 
 ## Requirements
 
-- Stream Deck software (version 6.7 or later)
-- Node.js 20+ (automatically handled by Stream Deck)
+- Stream Deck software (version 7.1 or later), which manages the plugin's Node.js 24 runtime
 - A media player that supports system media controls
 
 ## Installation
 
 ### For Development/Testing
+
+Use Node.js 24 to build and test the plugin.
 
 1. **Clone or download this repository**
    ```bash
