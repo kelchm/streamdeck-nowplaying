@@ -11,10 +11,10 @@
   },
   packageRules: [
     {
-      // Stream Deck 6.7 bundles Node 20.15.0. Follow the manifest's Node major.
-      matchFileNames: [".github/workflows/ci.yml", "package.json"],
+      // Follow the Node major selected in the Stream Deck manifest.
+      matchFileNames: [".github/workflows/ci.yml", "mise.toml", "package.json"],
       matchDepNames: ["node", "@types/node"],
-      allowedVersions: "20.x",
+      allowedVersions: "24.x",
     },
     {
       matchManagers: ["github-actions"],
